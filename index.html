@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>M・S 記録</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#2563c9">
+<meta name="claude:search" content="2種類の出来事 M と S をワンタップで記録する回数カウンター。月別と曜日別の回数、履歴、バックアップができる、スマホ向けの記録アプリ。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--fg:#1c2026;--sub:#667080;--line:#e2e5ea;--m:#2563c9;--s:#c2570c}
+@media(prefers-color-scheme:dark){:root{--bg:#121418;--card:#1c1f26;--fg:#eef0f3;--sub:#9aa3b0;--line:#2e333d;--m:#4c87e8;--s:#e0762c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:440px;margin:0 auto;padding:12px 14px 90px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 14px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{font-size:14px;color:var(--sub);margin:0 0 8px}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.big button{height:150px;border:0;border-radius:20px;color:#fff;font-size:52px;font-weight:700;touch-action:manipulation}
+.big button small{display:block;font-size:14px;font-weight:400}
+.M{background:var(--m)!important}.S{background:var(--s)!important}
+.big button:active{transform:scale(.96)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input[type=date],select,textarea{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:0}
+textarea{width:100%;height:80px;font-size:16px;margin:8px 0}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;padding:14px;color:var(--sub)}
+nav button[aria-selected=true]{color:var(--fg);font-weight:700;box-shadow:inset 0 3px var(--fg)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:7px 2px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:13px;color:var(--sub)}
+.bar{display:flex;align-items:center;gap:6px;font-size:14px}
+.bar i{display:block;height:10px;border-radius:5px;min-width:2px}
+#toast{position:fixed;left:14px;right:14px;bottom:70px;max-width:412px;margin:auto;background:var(--fg);color:var(--bg);border-radius:12px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center}
+#toast button{background:transparent;color:inherit}
+#warn{color:var(--s)}
+</style>
+<main>
+<p id="warn" hidden>この環境では保存できません。閉じると記録が消えます。</p>
+
+<section id="p-add">
+  <div class="card"><h2 id="today"></h2><div id="todayCount"></div></div>
+  <div class="big">
+    <button class="M" data-add="M">M<small>タップで今日に記録</small></button>
+    <button class="S" data-add="S">S<small>タップで今日に記録</small></button>
+  </div>
+  <div class="card"><h2>別の日に記録</h2>
+    <div class="row"><input type="date" id="past" aria-label="日付"><button data-past="M">＋M</button><button data-past="S">＋S</button></div>
+  </div>
+</section>
+
+<section id="p-stat" hidden>
+  <div class="row" style="margin-bottom:12px"><select id="year" aria-label="対象の年"></select><span id="total"></span></div>
+  <div class="card"><h2>月別の回数</h2><table id="month"></table></div>
+  <div class="card"><h2>曜日別の回数</h2><table id="week"></table></div>
+</section>
+
+<section id="p-log" hidden>
+  <div class="card"><h2>履歴（新しい順）</h2><table id="log"></table></div>
+  <div class="card"><h2>バックアップ</h2>
+    <div class="row"><button id="copy">データをコピー</button><button id="restore">下の内容を読み込む</button></div>
+    <textarea id="io" placeholder="復元するときは、コピーしたデータをここに貼り付け" aria-label="バックアップデータ"></textarea>
+    <div id="msg" role="status"></div>
+  </div>
+</section>
+</main>
+<div id="toast" hidden role="status"><span></span><button>取り消す</button></div>
+<nav>
+  <button data-tab="add" aria-selected="true">記録</button>
+  <button data-tab="stat" aria-selected="false">集計</button>
+  <button data-tab="log" aria-selected="false">履歴</button>
+</nav>
+<script>
+const KEY='ms-log.v1', WD='日月火水木金土';
+const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
+const ymd=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const dow=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d).getDay()};
+const valid=e=>e&&typeof e.id==='string'&&/^[\w-]+$/.test(e.id)&&(e.t==='M'||e.t==='S')&&/^\d{4}-\d{2}-\d{2}$/.test(e.d);
+let data=[], timer, last;
+try{data=JSON.parse(localStorage.getItem(KEY)||'[]').filter(valid);localStorage.setItem(KEY+'.test','1')}catch{$('#warn').hidden=false}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(data))}catch{$('#warn').hidden=false}render()};
+
+function add(t,d){
+  last=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  data.push({id:last,t,d});save();
+  $('#toast span').textContent=`${d.slice(5).replace('-','/')} に ${t} を記録しました`;
+  $('#toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('#toast').hidden=true,5000);
+}
+function table(el,labels,rows){
+  const max=Math.max(1,...rows.flatMap(r=>[r.M,r.S]));
+  const cell=(n,t)=>`<td style="width:42%"><div class="bar"><i class="${t}" style="width:${n/max*80}%;${n?'':'visibility:hidden'}"></i>${n}</div></td>`;
+  el.innerHTML='<tr><th></th><th>M</th><th>S</th></tr>'+rows.map((r,i)=>`<tr><td>${labels[i]}</td>${cell(r.M,'M')}${cell(r.S,'S')}</tr>`).join('');
+}
+function render(){
+  const now=ymd(), c={M:0,S:0};
+  data.forEach(e=>{if(e.d===now)c[e.t]++});
+  $('#today').textContent=`今日 ${now.replaceAll('-','/')}（${WD[dow(now)]}）`;
+  $('#todayCount').textContent=`M ${c.M}回　S ${c.S}回`;
+
+  const sel=$('#year'), cur=sel.value||now.slice(0,4);
+  const years=[...new Set([now.slice(0,4),...data.map(e=>e.d.slice(0,4))])].sort().reverse();
+  sel.innerHTML=years.map(y=>`<option value="${y}">${y}年</option>`).join('')+'<option value="all">全期間</option>';
+  sel.value=cur==='all'||years.includes(cur)?cur:years[0];
+  const list=data.filter(e=>sel.value==='all'||e.d.startsWith(sel.value));
+  const count=(n,key)=>{const r=Array.from({length:n},()=>({M:0,S:0}));list.forEach(e=>r[key(e)][e.t]++);return r};
+  $('#total').textContent=`合計　M ${list.filter(e=>e.t==='M').length}回　S ${list.filter(e=>e.t==='S').length}回`;
+  table($('#month'),Array.from({length:12},(_,i)=>`${i+1}月`),count(12,e=>+e.d.slice(5,7)-1));
+  const w=count(7,e=>(dow(e.d)+6)%7);
+  table($('#week'),[...'月火水木金土日'],w);
+
+  $('#log').innerHTML=[...data].sort((a,b)=>b.d.localeCompare(a.d)).slice(0,200).map(e=>`<tr><td>${e.d.replaceAll('-','/')}（${WD[dow(e.d)]}）</td><td><b>${e.t}</b></td><td style="text-align:right"><button data-del="${e.id}">削除</button></td></tr>`).join('')||'<tr><td>まだ記録がありません</td></tr>';
+}
+document.addEventListener('click',ev=>{
+  const b=ev.target.closest('button');if(!b)return;
+  const {add:a,past,tab,del}=b.dataset;
+  if(a)add(a,ymd());
+  if(past&&$('#past').value)add(past,$('#past').value);
+  if(tab){['add','stat','log'].forEach(n=>$('#p-'+n).hidden=n!==tab);$$('[data-tab]').forEach(x=>x.setAttribute('aria-selected',x===b));render();scrollTo(0,0)}
+  if(del){if(b.textContent==='削除'){b.textContent='本当に削除';return}data=data.filter(e=>e.id!==del);save()}
+});
+$('#toast button').onclick=()=>{data=data.filter(e=>e.id!==last);$('#toast').hidden=true;save()};
+$('#year').onchange=render;
+$('#copy').onclick=async()=>{
+  const s=JSON.stringify(data);$('#io').value=s;
+  try{await navigator.clipboard.writeText(s);$('#msg').textContent='コピーしました。メモアプリなどに貼って保管してください。'}
+  catch{$('#io').select();$('#msg').textContent='下の文字をすべて選択してコピーしてください。'}
+};
+$('#restore').onclick=()=>{
+  try{
+    const inc=JSON.parse($('#io').value).filter(valid), have=new Set(data.map(e=>e.id));
+    const fresh=inc.filter(e=>!have.has(e.id));data.push(...fresh);save();
+    $('#msg').textContent=`${fresh.length}件を追加しました。`;
+  }catch{$('#msg').textContent='読み込めませんでした。コピーした内容をそのまま貼ってください。'}
+};
+document.addEventListener('visibilitychange',render);
+$('#past').value=ymd(new Date(Date.now()-864e5));
+render();
+</script>
+<script>
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+navigator.storage?.persist?.();
+</script>
+</body>
+</html>
